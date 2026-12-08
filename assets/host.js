@@ -4,7 +4,11 @@
   var N = window.Niyaz, esc = N.esc, MSG = N.MSG;
   var root = document.getElementById('app');
   var ov = document.getElementById('overlay');
-  var H = { pin: '', data: null, tab: 'roster', filter: 'all', search: '', o: null, busy: false };
+  var H = { pin: '', data: null, tab: 'roster', filter: 'all', search: '', o: null, busy: false, lastSync: 0, updatesOpen: false,
+    previewIssue: '', shareFile: null };
+  var CFG = window.NIYAZ_CONFIG || {};
+  // actions that are still allowed while a save is in progress
+  var SAFE_WHILE_BUSY = { close: 1, tab: 1, filter: 1, print: 1, csv: 1, refresh: 1, updatesToggle: 1 };
   try { H.pin = localStorage.getItem('niyazPin') || ''; } catch (e) { H.pin = ''; }
 
   var STATUS_TEXT = { not_invited: 'Not invited yet', invited: 'Invited · no reply', attending: 'Attending', declined: 'Can’t attend' };
@@ -15,12 +19,14 @@
   };
 
   /* ---------------- data helpers ---------------- */
+  function setBusy(on) { H.busy = on; document.body.classList.toggle('busy', on); }
   function call(action, extra) {
     var req = Object.assign({ action: action, pin: H.pin }, extra || {});
-    H.busy = true;
+    if (action !== 'dashboard' && !req.requestId) req.requestId = N.newId();
+    setBusy(true);
     return N.api(req).then(function (r) {
-      H.busy = false;
-      if (r.ok && r.guests) H.data = r;
+      setBusy(false);
+      if (r.ok && r.guests) { H.data = r; H.lastSync = Date.now(); }
       if (!r.ok && (r.error === 'bad_pin' || r.error === 'too_many_attempts' || r.error === 'pin_not_set')) {
         H.data = null; forgetPin(); showLogin(N.errorText(r));
       }
@@ -101,7 +107,8 @@
       '<nav class="tabs" role="tablist">' +
       ['roster', 'guests', 'setup'].map(function (t) {
         return '<button class="tab" role="tab" data-act="tab" data-v="' + t + '" aria-selected="' + (H.tab === t) + '">' + { roster: 'Roster', guests: 'Guests', setup: 'Setup' }[t] + '</button>';
-      }).join('') + '</nav><div class="pad stack" style="padding-top:8px">';
+      }).join('') + '</nav>' + syncBar() + '<div class="pad stack" style="padding-top:8px">';
+    if (H.previewIssue && H.tab === 'guests') h += '<div class="card warn small" role="note"><b>Invitation picture is not set up yet.</b> ' + esc(H.previewIssue) + '</div>';
     if (H.tab === 'roster') h += rosterView();
     else if (H.tab === 'guests') h += guestsView();
     else h += setupView();
@@ -129,7 +136,7 @@
       '<button class="btn sm outline" data-act="reminders">Open</button></div>';
     var ups = (H.data.updates || []).filter(function (u) { return u.action !== 'settings'; }).slice(0, 12);
     if (ups.length) {
-      h += '<details class="card"><summary><b>Latest updates</b> <span class="small muted">' + ups.length + '</span></summary><ul class="updates" style="margin-top:8px">' +
+      h += '<details class="card" id="updates"' + (H.updatesOpen ? ' open' : '') + '><summary data-act="updatesToggle"><b>Latest updates</b> <span class="small muted">' + ups.length + '</span></summary><ul class="updates" style="margin-top:8px">' +
         ups.map(function (u) {
           return '<li><b>' + esc(u.guestName) + '</b> ' + esc(ACTION_TEXT[u.action] || u.action) + (u.details ? ' – ' + esc(u.details) : '') +
             '<div class="tiny muted">' + esc(fmtTime(u.time)) + (u.by === 'host' ? ' · by host' : '') + '</div></li>';
@@ -186,7 +193,8 @@
         '<button class="btn sm" data-act="copyInvite" data-id="' + g.id + '">Copy message</button>' +
         '<button class="btn sm" data-act="otherNumber" data-id="' + g.id + '">Other number</button>' +
         '<button class="btn sm outline" data-act="rsvp" data-id="' + g.id + '">' + (g.status === 'attending' ? 'Edit RSVP' : 'Book for them') + '</button>' +
-        '</div><button class="btn ghost sm" data-act="editGuest" data-id="' + g.id + '">Edit details</button></article>';
+        '</div>' + (H.shareFile ? '<button class="btn sm" data-act="sharePic" data-id="' + g.id + '">Send with picture (choose chat in WhatsApp)</button>' : '') +
+        '<button class="btn ghost sm" data-act="editGuest" data-id="' + g.id + '">Edit details</button></article>';
     });
     return h;
   }
@@ -255,6 +263,7 @@
         '<div class="card good">' + esc(g.name) + ' is on the guest list. Send the invitation now, or later from the Guests tab.</div>' +
         previewBubble(msg) +
         (g.phone ? sendLink(g.phone, msg, 'sentInvite', g.id, 'Send invite on WhatsApp', 'primary') : '<div class="card small">No WhatsApp number saved – use Copy message.</div>') +
+        (H.shareFile ? '<button class="btn" data-act="sharePic" data-id="' + g.id + '">Send with picture (choose chat in WhatsApp)</button>' : '') +
         '<div class="grid2"><button class="btn" data-act="copyInvite" data-id="' + g.id + '">Copy message</button><button class="btn" data-act="addGuest">Add another</button></div>' +
         '<button class="btn ghost" data-act="close">Done</button></div>';
     }
@@ -294,6 +303,7 @@
           '<label class="row"><input class="check" type="checkbox" data-act="impOn" data-i="' + i + '"' + (r.on && !r.dup ? ' checked' : '') + (r.dup ? ' disabled' : '') + '>' +
           '<span style="flex:1"><b>' + esc(r.name || '(no name)') + '</b><br><span class="small muted">' + esc(r.phone ? N.displayPhone(r.phone) : 'no number') + (r.phoneCount > 1 ? ' · mobile (of ' + r.phoneCount + ')' : '') + '</span></span>' +
           (r.dup ? '<span class="tiny" style="color:var(--warn-ink)">Already on list</span>' : '') + '</label>';
+        if (r.phone && N.phoneKey(r.phone).length < 10) h += '<div class="tiny" style="color:var(--warn-ink)">This number looks incomplete \u2013 fix it after adding (Edit details).</div>';
         if (r.on && !r.dup) {
           h += '<div class="row"><div class="toggle-pair" style="flex:1"><button data-act="impType" data-i="' + i + '" data-v="couple" aria-pressed="' + couple + '">Couple · 2</button>' +
             '<button data-act="impType" data-i="' + i + '" data-v="family" aria-pressed="' + !couple + '">Family</button></div>' +
@@ -387,7 +397,7 @@
     var g = guest(id);
     openOverlay({ type: 'rsvp', id: id, answer: g.status === 'declined' ? 'declined' : 'attending',
       coming: g.status === 'attending' ? Number(g.coming) : Number(g.invited), sel: g.status === 'attending' ? g.slotId : null,
-      notify: true, resolve: true, saved: false });
+      notify: true, resolve: true, saved: false, reqId: N.newId() });
   }
   function downloadCsv() {
     var rows = [['Slot', 'Guest', 'Coming', 'Invited', 'Type', 'WhatsApp', 'Comment', 'Notes']];
@@ -414,7 +424,11 @@
     var act = t.getAttribute('data-act'), v = t.getAttribute('data-v'), id = t.getAttribute('data-id');
     var i = Number(t.getAttribute('data-i'));
     var o = H.o;
+    if (H.busy && !SAFE_WHILE_BUSY[act]) { e.preventDefault(); return; }
     switch (act) {
+      case 'refresh': refresh(true); break;
+      case 'updatesToggle': H.updatesOpen = !document.getElementById('updates').open; break;
+      case 'sharePic': sharePicture(guest(id)); break;
       case 'tab': H.tab = v; render(); window.scrollTo(0, 0); break;
       case 'lock': forgetPin(); H.data = null; showLogin(); break;
       case 'filter': H.filter = v; render(); break;
@@ -424,11 +438,11 @@
       case 'reminders': openOverlay({ type: 'reminders' }); break;
       case 'resolve': call('resolveComment', { id: id }).then(function (r) { if (r.ok) { render(); N.toast('Request marked done'); } else N.toast(N.errorText(r)); }); break;
       case 'rsvp': openRsvp(id); break;
-      case 'addGuest': openOverlay({ type: 'guestForm', id: null, form: newForm() }); break;
-      case 'import': openOverlay({ type: 'import', mode: 'file', rows: [], pasteText: '' }); break;
+      case 'addGuest': openOverlay({ type: 'guestForm', id: null, form: newForm(), reqId: N.newId() }); break;
+      case 'import': openOverlay({ type: 'import', mode: 'file', rows: [], pasteText: '', reqId: N.newId() }); break;
       case 'editGuest': {
         var g0 = guest(id);
-        openOverlay({ type: 'guestForm', id: id, form: { name: g0.name, phone: N.displayPhone(g0.phone), type: g0.type, invited: Number(g0.invited), notes: g0.notes } });
+        openOverlay({ type: 'guestForm', id: id, form: { name: g0.name, phone: N.displayPhone(g0.phone), type: g0.type, invited: Number(g0.invited), notes: g0.notes }, reqId: N.newId() });
         break;
       }
       case 'sentInvite': markInBackground('markInvited', id); break;
@@ -470,7 +484,7 @@
       case 'impAdd': {
         var list = o.rows.filter(function (r) { return r.on && !r.dup; }).map(function (r) { return { name: r.name, phone: r.phone, type: r.type, invited: r.type === 'couple' ? 2 : r.invited }; });
         renderOverlay();
-        call('addGuests', { guests: list }).then(function (r) {
+        call('addGuests', { guests: list, requestId: o.reqId }).then(function (r) {
           if (!r.ok) { N.toast(N.errorText(r)); renderOverlay(); return; }
           closeOverlay(); H.tab = 'guests'; H.filter = 'not_invited'; render();
           N.toast('Added ' + r.added.length + (r.skipped.length ? ', skipped ' + r.skipped.length : ''));
@@ -484,6 +498,7 @@
         var gs = guest(o.id);
         o.moved = gs.status === 'attending' && o.answer === 'attending' && gs.slotId !== o.sel;
         var req = o.answer === 'declined' ? { id: o.id, answer: 'declined' } : { id: o.id, answer: 'attending', coming: o.coming, slotId: o.sel, resolveComment: o.resolve };
+        req.requestId = o.reqId + ':' + o.answer + ':' + (o.sel || '') + ':' + o.coming;
         renderOverlay();
         call('setRsvp', req).then(function (r) {
           if (!r.ok) { N.toast(N.errorText(r)); renderOverlay(); return; }
@@ -501,12 +516,13 @@
   }
 
   function setImportRows(parsed) {
-    var phones = {};
-    H.data.guests.forEach(function (g) { if (g.phone) phones[g.phone] = true; });
-    var seen = {};
+    var phones = {}, names = {};
+    H.data.guests.forEach(function (g) { if (g.phone) phones[N.phoneKey(g.phone)] = true; names[N.nameKey(g.name)] = N.phoneKey(g.phone); });
     H.o.rows = parsed.map(function (c) {
-      var dup = !!(c.phone && (phones[c.phone] || seen[c.phone]));
-      if (c.phone) seen[c.phone] = true;
+      var pk = N.phoneKey(c.phone), nk = N.nameKey(c.name);
+      var dup = !!(pk && phones[pk]) || (nk in names && (!pk || !names[nk] || names[nk] === pk));
+      if (pk) phones[pk] = true;
+      names[nk] = pk;
       return { name: c.name, phone: c.phone, phoneCount: c.phoneCount, on: !!c.name && !dup, dup: dup, type: 'couple', invited: 4 };
     });
     if (!H.o.rows.length) N.toast('No contacts found');
@@ -539,11 +555,13 @@
   }
   function onSubmit(e) {
     var f = e.target;
+    if (H.busy && f.id !== 'login') { e.preventDefault(); return; }
     if (f.id === 'guestForm') {
       e.preventDefault(); readGuestForm();
       var o = H.o, fm = o.form;
       var payload = { name: fm.name, phone: fm.phone, type: fm.type, invited: fm.type === 'couple' ? 2 : fm.invited, notes: fm.notes };
-      var p = o.id ? call('updateGuest', Object.assign({ id: o.id }, payload)) : call('addGuests', { guests: [payload] });
+      payload.requestId = o.reqId;
+      var p = o.id ? call('updateGuest', Object.assign({ id: o.id }, payload)) : call('addGuests', { guests: [payload], requestId: o.reqId });
       renderOverlay();
       p.then(function (r) {
         if (!r.ok) { N.toast(N.errorText(r)); renderOverlay(); return; }
@@ -563,6 +581,75 @@
       });
     }
   }
+
+  function syncBar() {
+    var t = H.lastSync ? new Date(H.lastSync) : null;
+    var label = t ? 'Updated ' + t.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+    return '<div class="syncbar noprint"><span id="synctime">' + esc(label) + '</span><button data-act="refresh">Refresh</button></div>';
+  }
+  function isTyping() {
+    var a = document.activeElement;
+    return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'checkbox';
+  }
+  function fingerprint(d) { return JSON.stringify([d.guests, d.slots, d.settings, d.updates && d.updates[0]]); }
+  // Quietly fetch the latest data; re-draw only when something changed and only where it won't disturb the host.
+  function refresh(manual) {
+    if (!H.data || (H.busy && !manual) || (document.hidden && !manual)) return Promise.resolve();
+    var before = fingerprint(H.data);
+    var sig = function (u) { return u ? [u.time, u.guestId, u.action, u.details, u.by].join('|') : ''; };
+    var prevTop = sig(H.data.updates[0]);
+    return N.api({ action: 'dashboard', pin: H.pin }).then(function (r) {
+      if (!r.ok) { if (manual) N.toast(N.errorText(r)); return; }
+      if (H.busy) return;
+      var fromGuests = 0;
+      for (var i = 0; i < r.updates.length && sig(r.updates[i]) !== prevTop; i++) if (r.updates[i].by === 'guest' && r.updates[i].action !== 'comment') fromGuests++;
+      H.data = r; H.lastSync = Date.now();
+      var changed = fingerprint(r) !== before;
+      if (changed && !H.o && !isTyping() && H.tab !== 'setup') render();
+      else if (changed && H.o && H.o.type === 'reminders') renderOverlay();
+      var st = document.getElementById('synctime');
+      if (st) st.textContent = 'Updated ' + new Date(H.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      if (fromGuests) N.toast(fromGuests + ' new update' + (fromGuests === 1 ? '' : 's') + ' from guests');
+      else if (manual) N.toast(changed ? 'Updated' : 'Already up to date');
+    });
+  }
+  setInterval(function () { refresh(false); }, Math.max(2, Number(CFG.refreshSeconds) || 20) * 1000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(false); });
+  window.addEventListener('focus', function () { refresh(false); });
+
+  // Picture sharing (iPhone share sheet): sends invite.png as a real photo with the message.
+  function loadShareFile() {
+    if (!navigator.canShare || !window.File) return;
+    fetch('invite.png').then(function (r) { return r.ok ? r.blob() : null; }).then(function (b) {
+      if (!b) return;
+      var f = new File([b], 'Niyaz-invitation.png', { type: 'image/png' });
+      try { if (navigator.canShare({ files: [f] })) { H.shareFile = f; if (H.data) render(); } } catch (e) { /* not supported */ }
+    }).catch(function () { /* offline */ });
+  }
+  function sharePicture(g) {
+    if (!H.shareFile) return;
+    var text = MSG.invite(ev(), g);
+    N.copyText(text);
+    navigator.share({ files: [H.shareFile], text: text }).then(function () {
+      if (g.status === 'not_invited') markInBackground('markInvited', g.id);
+    }, function () { /* cancelled */ });
+  }
+
+  // Checks that index.html's og:image points at this site, so WhatsApp can show the picture.
+  function checkPreview() {
+    var base = (CFG.siteUrl ? CFG.siteUrl.replace(/\/?$/, '/') : location.origin + location.pathname.replace(/[^/]*$/, ''));
+    var want = base + 'invite.png';
+    fetch(base + 'index.html', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (html) {
+      var m = /<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/i.exec(html) || /<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:image["']/i.exec(html);
+      var got = m ? m[1] : '';
+      if (!got) H.previewIssue = 'index.html has no og:image line.';
+      else if (got !== want) H.previewIssue = 'In index.html the og:image line says ' + got + ' but it must be ' + want + ' (SETUP.md step 4.2). Until then WhatsApp shows the message without the picture.';
+      else H.previewIssue = '';
+      if (H.data && H.tab === 'guests' && !H.o && !isTyping()) render();
+    }).catch(function () { /* ignore */ });
+  }
+  loadShareFile();
+  checkPreview();
 
   [root, ov].forEach(function (el) {
     el.addEventListener('click', onClick);

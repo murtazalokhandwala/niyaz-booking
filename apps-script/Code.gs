@@ -59,7 +59,7 @@ function handle_(req) {
   try {
     var a = String(req.action || '');
     if (a === 'getInvite') return getInvite_(req);
-    if (a === 'respond') return withLock_(function () { return respond_(req); });
+    if (a === 'respond') return withLock_(function () { return once_(req, function () { return respond_(req); }); });
     if (a === 'hostLogin') return hostAuth_(req) || { ok: true };
     var HOST = {
       dashboard: hostDashboard_, saveSettings: hostSaveSettings_, addGuests: hostAddGuests_,
@@ -70,7 +70,7 @@ function handle_(req) {
       var denied = hostAuth_(req);
       if (denied) return denied;
       if (a === 'dashboard') return HOST[a](req);
-      return withLock_(function () { return HOST[a](req); });
+      return withLock_(function () { return once_(req, function () { return HOST[a](req); }); });
     }
     return { ok: false, error: 'unknown_action' };
   } catch (err) {
@@ -86,6 +86,35 @@ function withLock_(fn) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Makes a write safe to repeat. The website sends a requestId with every save;
+ * if the same id arrives again (double tap, retry after a slow network) the
+ * change is NOT applied twice – the current state is returned instead.
+ */
+function once_(req, fn) {
+  var id = String(req.requestId || '').slice(0, 64);
+  if (!id) return fn();
+  var cache = CacheService.getScriptCache();
+  var key = 'rid:' + id;
+  var seen = cache.get(key);
+  if (seen) {
+    var prev = JSON.parse(seen);
+    var now = req.action === 'respond' ? getInvite_(req) : hostDashboard_();
+    now.repeated = true;
+    if (prev.added) now.added = prev.added;
+    if (prev.skipped) now.skipped = prev.skipped;
+    if (!prev.ok) return prev;
+    return now;
+  }
+  var res = fn();
+  var keep = { ok: !!res.ok };
+  if (!res.ok) { keep.error = res.error; keep.message = res.message; }
+  if (res.added) keep.added = res.added;
+  if (res.skipped) keep.skipped = res.skipped;
+  if (res.ok) cache.put(key, JSON.stringify(keep), 21600);
+  return res;
 }
 
 /* ------------------------------------------------------------------ */
@@ -207,17 +236,29 @@ function generateSlots_(s) {
 /* Domain helpers                                                      */
 /* ------------------------------------------------------------------ */
 
+var CC2_ = ['20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44', '45', '46', '47', '48', '49', '51', '52', '53',
+  '54', '55', '56', '57', '58', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86', '90', '91', '92', '93', '94', '95', '98'];
+
+/** Every number is stored the same way: "+<country code> <number>", e.g. "+1 6477120752", "+44 7700900123". */
 function normalizePhone_(raw) {
-  var s = String(raw || '').trim();
+  var s = String(raw || '').replace(/^\s*tel:/i, '').trim();
   if (!s) return '';
-  var plus = s.charAt(0) === '+';
+  var intl = /^[+\uFF0B]/.test(s) || /^00/.test(s.replace(/[^\d+]/g, ''));
   var d = s.replace(/\D/g, '');
   if (!d) return '';
-  if (plus) return '+' + d;
-  if (d.length === 10) return '+1' + d;
-  if (d.length === 11 && d.charAt(0) === '1') return '+' + d;
-  return '+' + d;
+  if (/^00/.test(d) && intl) d = d.slice(2);
+  if (!intl) {
+    if (d.length === 10) d = '1' + d;
+    else if (d.length === 11 && d.charAt(0) === '1') { /* already has 1 */ }
+    else if (d.length < 10) return d; // too short to be a full number – keep as typed digits
+  }
+  var cc = d.charAt(0) === '1' || d.charAt(0) === '7' ? d.slice(0, 1) : CC2_.indexOf(d.slice(0, 2)) >= 0 ? d.slice(0, 2) : d.slice(0, 3);
+  return '+' + cc + ' ' + d.slice(cc.length);
 }
+
+function phoneKey_(p) { return String(p || '').replace(/\D/g, ''); }
+
+function nameKey_(n) { return String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
 
 function newToken_() {
   return Utilities.getUuid().replace(/-/g, '').slice(0, 14);
@@ -487,20 +528,26 @@ function cleanGuestInput_(o) {
 
 function hostAddGuests_(req) {
   var guests = readTable_(TABS.guests, GUEST_COLS);
-  var phones = {};
-  guests.forEach(function (g) { if (g.phone) phones[g.phone] = g.name; });
+  var phones = {}, names = {};
+  guests.forEach(function (g) {
+    if (g.phone) phones[phoneKey_(g.phone)] = g.name;
+    names[nameKey_(g.name)] = phoneKey_(g.phone);
+  });
   var added = [], skipped = [];
   (req.guests || []).forEach(function (raw) {
     var c;
     try { c = cleanGuestInput_(raw); } catch (err) { skipped.push({ name: raw && raw.name || '', reason: err.message }); return; }
-    if (c.phone && phones[c.phone]) { skipped.push({ name: c.name, reason: 'Already on the list as ' + phones[c.phone] }); return; }
+    var pk = phoneKey_(c.phone), nk = nameKey_(c.name);
+    if (pk && phones[pk]) { skipped.push({ name: c.name, reason: 'Already on the list as ' + phones[pk] }); return; }
+    if (nk in names && (!pk || !names[nk] || names[nk] === pk)) { skipped.push({ name: c.name, reason: c.name + ' is already on the list' }); return; }
     var g = {
       id: newId_(), name: c.name, phone: c.phone, type: c.type, invited: c.invited, token: newToken_(),
       status: 'not_invited', coming: '0', slotId: '', comment: '', commentStatus: '', notes: c.notes,
       invitedAt: '', respondedAt: '', updatedAt: nowIso_(), movedByHost: '', reminderSentAt: ''
     };
     writeRow_(TABS.guests, GUEST_COLS, g);
-    if (c.phone) phones[c.phone] = c.name;
+    if (pk) phones[pk] = c.name;
+    names[nk] = pk;
     log_(g, 'added', (c.type === 'couple' ? 'Couple' : 'Family') + ' · ' + c.invited + ' invited', 'host');
     added.push(g.id);
   });
@@ -516,7 +563,7 @@ function hostUpdateGuest_(req) {
   var c;
   try { c = cleanGuestInput_({ name: req.name, phone: req.phone, type: req.type, invited: req.invited, notes: req.notes }); }
   catch (err) { return { ok: false, error: 'bad_input', message: err.message }; }
-  var dup = guests.filter(function (o) { return o.id !== g.id && c.phone && o.phone === c.phone; })[0];
+  var dup = guests.filter(function (o) { return o.id !== g.id && c.phone && phoneKey_(o.phone) === phoneKey_(c.phone); })[0];
   if (dup) return { ok: false, error: 'duplicate', message: 'That number already belongs to ' + dup.name };
   g.name = c.name; g.phone = c.phone; g.type = c.type; g.invited = c.invited; g.notes = c.notes;
   if (g.status === 'attending' && Number(g.coming) > Number(g.invited)) g.coming = g.invited;
@@ -615,6 +662,7 @@ function onOpen() {
   SpreadsheetApp.getUi().createMenu('Niyaz')
     .addItem('1. Set up sheet', 'niyazSetupSheet')
     .addItem('2. Set host PIN', 'niyazSetPin')
+    .addItem('Tidy phone numbers', 'niyazTidyPhones')
     .addItem('Send a test alert email', 'niyazTestEmail')
     .addToUi();
 }
@@ -644,6 +692,7 @@ function setupSheet_() {
     var rows = [SLOT_COLS].concat(slots.map(function (s) { return rowValues_(s, SLOT_COLS); }));
     sheet_(TABS.slots).getRange(1, 1, rows.length, SLOT_COLS.length).setValues(rows);
   }
+  tidyPhones_();
   var first = ss.getSheetByName('Sheet1');
   if (first && first.getLastRow() === 0 && ss.getSheets().length > 4) ss.deleteSheet(first);
 }
@@ -658,4 +707,19 @@ function niyazSetPin() {
 function niyazTestEmail() {
   var ok = sendAlert_(readSettings_(), 'Test alert from the Niyaz booking app', 'Alerts are working.');
   SpreadsheetApp.getUi().alert(ok ? 'Test email sent.' : 'Add an address in Settings › alertEmails first.');
+}
+
+/** Rewrites every phone number in the Guests tab to the standard "+1 6477120752" form. */
+function niyazTidyPhones() {
+  var n = tidyPhones_();
+  try { SpreadsheetApp.getUi().alert(n + ' phone number(s) tidied.'); } catch (e) { /* editor run */ }
+}
+
+function tidyPhones_() {
+  var guests = readTable_(TABS.guests, GUEST_COLS), n = 0;
+  guests.forEach(function (g) {
+    var p = normalizePhone_(g.phone);
+    if (p !== g.phone) { g.phone = p; writeRow_(TABS.guests, GUEST_COLS, g); n++; }
+  });
+  return n;
 }

@@ -147,7 +147,7 @@
 
   function submit(req) {
     S.busy = true; render();
-    req.action = 'respond'; req.token = token;
+    req.action = 'respond'; req.token = token; req.requestId = N.newId();
     return N.api(req).then(function (r) {
       S.busy = false;
       if (r.ok) { S.data = r; setFromGuest(); render(); window.scrollTo(0, 0); return; }

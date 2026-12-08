@@ -14,9 +14,9 @@ Guests open a personal WhatsApp link, say who's coming, pick a time slot and can
 ## Tests
 
 ```
-npm test                         # 28 backend scenario tests (Code.gs on emulated Google services)
+npm test                         # 32 backend scenario tests (Code.gs on emulated Google services)
 npm run serve &                  # local site + emulated backend on :8765
-npm run test:e2e                 # 23 iPhone-size browser tests (needs: pip install pytest playwright)
+npm run test:e2e                 # 32 iPhone-size browser tests (needs: pip install pytest playwright)
 ```
 
 Covered scenarios:
@@ -40,3 +40,9 @@ Covered scenarios:
   - Default and per-slot capacity, with booked slots protected
   - Edit, search, filter and remove guests
   - CSV download; latest updates
+- **Robustness**
+  - Double taps and slow networks: save guest, import, move, guest confirm
+  - Buttons locked while saving; repeated requests ignored by the server
+  - Phone formats from vCard (tel:, 00, brackets, unicode dashes) all stored as `+1 6477120752`
+  - Auto-refresh and manual refresh without wiping open forms
+  - Invitation picture: setup warning, preview tags, share-with-picture

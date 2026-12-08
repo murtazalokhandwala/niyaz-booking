@@ -18,22 +18,28 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  // Same rules as normalizePhone_ in Code.gs: "+<country code> <number>", e.g. "+1 6477120752".
+  var CC2 = ['20', '27', '30', '31', '32', '33', '34', '36', '39', '40', '41', '43', '44', '45', '46', '47', '48', '49', '51', '52', '53',
+    '54', '55', '56', '57', '58', '60', '61', '62', '63', '64', '65', '66', '81', '82', '84', '86', '90', '91', '92', '93', '94', '95', '98'];
   function normalizePhone(raw) {
-    var s = String(raw || '').trim();
+    var s = String(raw || '').replace(/^\s*tel:/i, '').trim();
     if (!s) return '';
-    var plus = s.charAt(0) === '+';
+    var intl = /^[+\uFF0B]/.test(s) || /^00/.test(s.replace(/[^\d+]/g, ''));
     var d = s.replace(/\D/g, '');
     if (!d) return '';
-    if (plus) return '+' + d;
-    if (d.length === 10) return '+1' + d;
-    if (d.length === 11 && d.charAt(0) === '1') return '+' + d;
-    return '+' + d;
+    if (/^00/.test(d) && intl) d = d.slice(2);
+    if (!intl) {
+      if (d.length === 10) d = '1' + d;
+      else if (d.length === 11 && d.charAt(0) === '1') { /* has 1 */ }
+      else if (d.length < 10) return d;
+    }
+    var cc = d.charAt(0) === '1' || d.charAt(0) === '7' ? d.slice(0, 1) : CC2.indexOf(d.slice(0, 2)) >= 0 ? d.slice(0, 2) : d.slice(0, 3);
+    return '+' + cc + ' ' + d.slice(cc.length);
   }
-
-  function displayPhone(p) {
-    var m = /^\+1(\d{3})(\d{3})(\d{4})$/.exec(p || '');
-    return m ? '+1 ' + m[1] + ' ' + m[2] + ' ' + m[3] : (p || '');
-  }
+  function displayPhone(p) { return normalizePhone(p); }
+  function phoneKey(p) { return String(p || '').replace(/\D/g, ''); }
+  function nameKey(n) { return String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, ''); }
+  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
 
   function siteBase() {
     if (CFG.siteUrl) return CFG.siteUrl.replace(/\/?$/, '/');
@@ -98,6 +104,7 @@
         if (key === 'FN') fn = val;
         else if (key === 'N') n = val;
         else if (key === 'TEL' && val) {
+          val = val.replace(/^tel:/i, '');
           var score = /CELL|MOBILE|IPHONE/.test(params) ? 2 : (/PREF/.test(params) ? 1 : 0);
           if (/FAX/.test(params)) score = -1;
           phones.push({ raw: val, score: score });
@@ -114,7 +121,7 @@
 
   function parsePasted(text) {
     return String(text || '').split(/\r?\n/).map(function (line) {
-      line = line.trim();
+      line = line.replace(/[\u00a0\u2007\u202f]/g, ' ').replace(/[\u2010-\u2015\u2212]/g, '-').trim();
       if (!line) return null;
       var m = /^(.*?)[\s,;:\t-]*(\+?\(?\d[\d\s().-]{6,}\d)\s*$/.exec(line);
       if (m) return { name: m[1].replace(/[\s,;:\t(\u2013-]+$/, '').trim(), phone: normalizePhone(m[2]), phoneCount: 1 };
@@ -165,6 +172,7 @@
 
   window.Niyaz = {
     api: api, esc: esc, normalizePhone: normalizePhone, displayPhone: displayPhone, guestLink: guestLink,
+    phoneKey: phoneKey, nameKey: nameKey, newId: newId,
     whatsappUrl: whatsappUrl, MSG: MSG, parseVcf: parseVcf, parsePasted: parsePasted, errorText: errorText,
     toast: toast, copyText: copyText, startWithSuffix: startWithSuffix, slotStart: slotStart
   };

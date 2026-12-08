@@ -12,6 +12,17 @@ What you'll end up with:
 
 ---
 
+## Installing an update (you already set the app up)
+
+Version 2 fixes double saves and phone formats, adds auto-refresh, and adds the picture options. To install it:
+
+1. **Script:** in the sheet open **Extensions › Apps Script**. Replace all of `Code.gs` with the new `apps-script/Code.gs` and click **Save**. Then go to **Deploy › Manage deployments**, click ✏️, set **Version: New version**, and click **Deploy**. The URL stays the same.
+2. **Tidy existing numbers:** reload the sheet and choose **Niyaz › Tidy phone numbers**. Every number becomes the `+1 6477120752` style.
+3. **Website:** on GitHub, upload the new `assets/host.js`, `assets/guest.js`, `assets/common.js`, `assets/styles.css` and `host.html` (**Add file › Upload files** inside the `assets` folder, then **Commit**). **Don't** overwrite `assets/config.js` or `index.html` if you already edited them.
+4. If you added someone twice before this fix, remove the extra one: **Guests › Edit details › Remove from guest list**.
+
+---
+
 ## 1. Create the Google Sheet and add the script
 
 1. Go to **sheets.new** and name the sheet **Niyaz Booking**.
@@ -100,7 +111,11 @@ You can also type or paste lines like `Hussain bhai & Yakuta ben, 416 555 0101` 
 
 ## Everyday use
 
-- **Send invites:** Guests tab › **Send invite**. WhatsApp opens with the message and that guest's personal link ready, and you press send. **Copy message** and **Other number** send the same link to a different phone, for example the wife's number.
+- **Send invites:** Guests tab › **Send invite**. WhatsApp opens with the message and that guest's personal link ready, and you press send. The invitation picture appears as the link preview at the top of the message (give it a second to load before pressing send). **Copy message** and **Other number** send the same link to a different phone, for example the wife's number.
+- **Send with picture:** sends `invite.png` as a real photo with the message, through the iPhone share sheet. Choose WhatsApp, then pick the guest's chat yourself. The message is also copied, so if WhatsApp drops the caption, paste it in.
+- **Phone numbers** are always saved as `+1 6477120752` (country code, space, number), however they were typed or imported.
+- **Up to date automatically:** the host pages check for guest replies every 20 seconds, and whenever you switch back to the app. **Refresh** under the tabs checks right away. A form you're filling in is never wiped.
+- **Tapping twice is safe:** buttons lock while something is saving, and the server ignores a repeated save. Adding a guest whose name is already on the list (with the same or no number) is refused.
 - **Someone calls to change or cancel:** Roster › **Edit** next to their name (or Guests › **Edit RSVP**), then change how many, the slot, or **Can't attend**. Hosts may go over a slot's limit.
 - **Someone replies by phone before using the link:** Guests › **Book for them**.
 - **Guest requests:** comments appear at the top of the Roster. Use **Move / edit** or **Mark done**. You also get an email for every new comment and every regret.
@@ -119,5 +134,7 @@ After pasting a new `Code.gs`, go to **Deploy › Manage deployments**, click �
 | "Could not reach the server" | Check the Web app URL ends in `/exec`, and that the deployment has access **Anyone**. |
 | "No host PIN yet" | Run **Niyaz › 2. Set host PIN** in the sheet. |
 | "Too many wrong PINs" | Wait 10 minutes, or set the PIN again from the sheet menu. |
-| No picture in WhatsApp | Check the `og:image` line in `index.html` (step 4.2). WhatsApp also caches previews, so try a fresh message. |
+| No picture in WhatsApp | The Guests tab shows a yellow **"Invitation picture is not set up yet"** note when the `og:image` line in `index.html` is wrong, and the note gives the exact address to use (step 4.2). After fixing it, wait a minute for GitHub to republish, then send a new message and wait for the preview card before pressing send. **Send with picture** always attaches the photo. |
+| A guest appears twice | Remove the extra one (Edit details › Remove). Version 2 prevents this. |
+| Numbers look different from each other | Run **Niyaz › Tidy phone numbers** in the sheet. |
 | No alert emails | Add addresses on the Setup tab and use **Niyaz › Send a test alert email** in the sheet. |

@@ -72,10 +72,10 @@ test('adding guests: couple fixed at 2, phone clean-up, duplicates and blanks sk
   const b = fresh();
   const g = seed(b);
   assert.equal(g.couple.invited, '2', 'couple forced to 2 even if 9 was sent');
-  assert.equal(g.couple.phone, '+14165550101');
-  assert.equal(g.family.phone, '+16475550102');
-  assert.equal(g.family4.phone, '+19055550103');
-  assert.equal(g.uk.phone, '+447700900123');
+  assert.equal(g.couple.phone, '+1 4165550101');
+  assert.equal(g.family.phone, '+1 6475550102');
+  assert.equal(g.family4.phone, '+1 9055550103');
+  assert.equal(g.uk.phone, '+44 7700900123');
   assert.equal(g.family.status, 'not_invited');
   assert.ok(g.family.token.length >= 12);
   const r = host(b, 'addGuests', { guests: [{ name: 'Dup', phone: '+1 416-555-0101', type: 'couple' }, { name: '  ', phone: '1', type: 'couple' }, { name: 'Big', type: 'family', invited: 0 }] });
@@ -413,4 +413,71 @@ test('GET requests can only look up an invitation, never host data', () => {
   const get = (p) => JSON.parse(b.context.doGet({ parameter: p }).getContent());
   assert.equal(get({ action: 'getInvite', token: g.family.token }).guest.name, 'Taher bhai family');
   assert.equal(get({ action: 'dashboard', pin: PIN }).guests, undefined);
+});
+
+
+test('phone numbers are always stored as "+<country> <number>"', () => {
+  const b = fresh();
+  const n = (raw) => b.context.normalizePhone_(raw);
+  const cases = {
+    '647-712-0752': '+1 6477120752', '(647) 712 0752': '+1 6477120752', '+1 (647) 712-0752': '+1 6477120752',
+    '1 647 712 0752': '+1 6477120752', '16477120752': '+1 6477120752', '+16477120752': '+1 6477120752',
+    'tel:+1-647-712-0752': '+1 6477120752', '+1 647‑712‑0752': '+1 6477120752', '＋1 647 712 0752': '+1 6477120752',
+    '+44 7700 900123': '+44 7700900123', '0044 7700 900123': '+44 7700900123', '+91 98200 12345': '+91 9820012345',
+    '+971 50 123 4567': '+971 501234567', '+92 300 1234567': '+92 3001234567', '+254 712 345678': '+254 712345678',
+    '': '', 'abc': '', '5550101': '5550101'
+  };
+  for (const [raw, want] of Object.entries(cases)) assert.equal(n(raw), want, JSON.stringify(raw));
+});
+
+test('duplicates are caught whatever the number format; old-format rows are tidied', () => {
+  const b = fresh();
+  seed(b);
+  let r = host(b, 'addGuests', { guests: [{ name: 'New person', phone: '+1 (416) 555-0101', type: 'couple' }] });
+  assert.equal(r.added.length, 0);
+  // simulate a row saved by the first version ("+14165550101")
+  const rows = b.sheets.Guests.data;
+  rows[1][2] = '+14165550101';
+  r = host(b, 'addGuests', { guests: [{ name: 'Another', phone: '416 555 0101', type: 'couple' }] });
+  assert.equal(r.added.length, 0, 'old format still matched');
+  assert.equal(b.context.tidyPhones_(), 1);
+  assert.equal(rows[1][2], '+1 4165550101');
+});
+
+test('same guest name twice is not added again (unless the numbers differ)', () => {
+  const b = fresh();
+  seed(b);
+  let r = host(b, 'addGuests', { guests: [{ name: 'Taher Bhai Family ', type: 'family', invited: 5 }] });
+  assert.equal(r.added.length, 0);
+  assert.match(r.skipped[0].reason, /already on the list/);
+  r = host(b, 'addGuests', { guests: [{ name: 'No Phone', type: 'couple' }, { name: 'no phone', type: 'couple' }] });
+  assert.equal(r.added.length, 1, 'duplicate inside one batch caught too');
+  r = host(b, 'addGuests', { guests: [{ name: 'Ali family', phone: '416 555 0999', type: 'family', invited: 3 }] });
+  assert.equal(r.added.length, 1, 'same name with a different number is a different guest');
+});
+
+test('a save sent twice with the same requestId is applied once', () => {
+  const b = fresh();
+  const req = { guests: [{ name: 'Double Tap', phone: '', type: 'couple' }], requestId: 'abc-123' };
+  const first = host(b, 'addGuests', req);
+  const second = host(b, 'addGuests', req);
+  assert.equal(first.added.length, 1);
+  assert.equal(second.repeated, true);
+  assert.deepEqual(second.added, first.added, 'repeat returns the original result');
+  assert.equal(host(b, 'dashboard').guests.length, 1);
+  // a guest's confirm tapped twice
+  const g = host(b, 'dashboard').guests[0];
+  host(b, 'saveSettings', { settings: { alertEmails: 'h@example.com' } });
+  b.call({ action: 'respond', token: g.token, answer: 'none', requestId: 'r1' });
+  b.call({ action: 'respond', token: g.token, answer: 'none', requestId: 'r1' });
+  assert.equal(b.mails.length, 1);
+  // failed attempts are not remembered, so a corrected retry works
+  const bad = b.call({ action: 'respond', token: g.token, answer: 'all', slotId: 'nope', requestId: 'r2' });
+  assert.equal(bad.error, 'bad_slot');
+  assert.equal(b.call({ action: 'respond', token: g.token, answer: 'all', slotId: 'S1200', requestId: 'r2' }).ok, true);
+  // host move tapped twice
+  host(b, 'setRsvp', { id: g.id, answer: 'attending', coming: 2, slotId: 'S1300', requestId: 'm1' });
+  const again = host(b, 'setRsvp', { id: g.id, answer: 'attending', coming: 2, slotId: 'S1300', requestId: 'm1' });
+  assert.equal(again.repeated, true);
+  assert.equal(host(b, 'dashboard').updates.filter((u) => u.action === 'moved').length, 1);
 });
