@@ -104,7 +104,7 @@ a { color: var(--green); }
 .slot[disabled] .status { color: var(--warn-ink); }
 .slot[disabled] .bar i { background: #C98A4B; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
-.field input, .field select, .field textarea, select.input, input.input {
+.field input, .field select, .field textarea, select.input, input.input, textarea.input {
   min-height: 46px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px;
   font: inherit; font-size: 16px; font-weight: 400; background: #fff; color: var(--ink); width: 100%;
 }
@@ -171,3 +171,9 @@ body.busy .btn, body.busy .choice, body.busy .slot, body.busy .toggle-pair butto
 body.busy .btn.primary, body.busy button[type=submit] { opacity: 0.6; }
 .syncbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 0 20px; }
 .syncbar button { background: none; border: 0; color: var(--green); font: inherit; font-size: 13px; font-weight: 600; padding: 8px 0; cursor: pointer; }
+
+.tabs { overflow-x: auto; }
+.tab { flex: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chipbtn { border: 1px solid var(--line-strong); background: var(--line); color: #4A3F33; border-radius: 10px; padding: 6px 9px; min-height: 34px; font: inherit; font-size: 13px; font-family: ui-monospace, Menlo, monospace; cursor: pointer; }
+.chipbtn:active { background: var(--gold-light); }

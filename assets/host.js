@@ -9,6 +9,13 @@
   var CFG = window.NIYAZ_CONFIG || {};
   // actions that are still allowed while a save is in progress
   var SAFE_WHILE_BUSY = { close: 1, tab: 1, filter: 1, print: 1, csv: 1, refresh: 1, updatesToggle: 1 };
+  var TEMPLATE_INFO = [
+    ['msgInvite', 'Invitation', 'Used by Send invite, Copy message, Other number and Send with picture. Must include {link}.'],
+    ['msgReminder', 'Evening-before reminder', 'Used by the Reminders list. {slot} and {slotStart} are the guest\u2019s own time.'],
+    ['msgBooked', 'Booked for them', 'Offered after you book a guest on the RSVP screen.'],
+    ['msgMoved', 'Time slot changed', 'Offered after you move a guest to a different slot.'],
+    ['msgCancelled', 'Can\u2019t attend', 'Offered after you mark a guest as can\u2019t attend.']
+  ];
   try { H.pin = localStorage.getItem('niyazPin') || ''; } catch (e) { H.pin = ''; }
 
   var STATUS_TEXT = { not_invited: 'Not invited yet', invited: 'Invited · no reply', attending: 'Attending', declined: 'Can’t attend' };
@@ -26,7 +33,7 @@
     setBusy(true);
     return N.api(req).then(function (r) {
       setBusy(false);
-      if (r.ok && r.guests) { H.data = r; H.lastSync = Date.now(); }
+      if (r.ok && r.guests) { H.data = r; H.lastSync = Date.now(); N.setTemplates(r.settings); }
       if (!r.ok && (r.error === 'bad_pin' || r.error === 'too_many_attempts' || r.error === 'pin_not_set')) {
         H.data = null; forgetPin(); showLogin(N.errorText(r));
       }
@@ -94,23 +101,26 @@
     var titles = {
       roster: st.people + ' people · ' + st.attending + ' guests',
       guests: 'Guest list',
+      messages: 'WhatsApp messages',
       setup: 'Event setup'
     };
     var subs = {
       roster: st.invited + ' invited · ' + st.noReply + ' not replied · ' + st.requests + ' open request' + (st.requests === 1 ? '' : 's'),
       guests: st.total + ' on the list · ' + st.invited + ' invited',
+      messages: 'Change the wording guests receive',
       setup: ev().dateLabel
     };
     var h = '<header class="topbar"><div class="row" style="justify-content:space-between"><div class="eyebrow">' + esc(ev().name) + ' · Host</div>' +
       '<button class="back" data-act="lock" style="padding:0">Lock</button></div>' +
       '<h1>' + esc(titles[H.tab]) + '</h1><div class="sub">' + esc(subs[H.tab]) + '</div></header>' +
       '<nav class="tabs" role="tablist">' +
-      ['roster', 'guests', 'setup'].map(function (t) {
-        return '<button class="tab" role="tab" data-act="tab" data-v="' + t + '" aria-selected="' + (H.tab === t) + '">' + { roster: 'Roster', guests: 'Guests', setup: 'Setup' }[t] + '</button>';
+      ['roster', 'guests', 'messages', 'setup'].map(function (t) {
+        return '<button class="tab" role="tab" data-act="tab" data-v="' + t + '" aria-selected="' + (H.tab === t) + '">' + { roster: 'Roster', guests: 'Guests', messages: 'Messages', setup: 'Setup' }[t] + '</button>';
       }).join('') + '</nav>' + syncBar() + '<div class="pad stack" style="padding-top:8px">';
     if (H.previewIssue && H.tab === 'guests') h += '<div class="card warn small" role="note"><b>Invitation picture is not set up yet.</b> ' + esc(H.previewIssue) + '</div>';
     if (H.tab === 'roster') h += rosterView();
     else if (H.tab === 'guests') h += guestsView();
+    else if (H.tab === 'messages') h += messagesView();
     else h += setupView();
     h += '</div>';
     root.innerHTML = h;
@@ -205,13 +215,21 @@
       return '<label class="field">' + label + '<input name="' + key + '" type="' + (type || 'text') + '" value="' + esc(s[key]) + '"' + (extra || '') + '>' +
         (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>';
     }
+    var gapNow = s.slotGap === '' || s.slotGap === undefined ? '0' : String(s.slotGap);
+    var gapList = [0, 5, 10, 15, 20, 30, 45, 60];
+    if (gapList.indexOf(Number(gapNow)) < 0) gapList.push(Number(gapNow));
+    var gaps = gapList.sort(function (a, b) { return a - b; }).map(function (m) {
+      return '<option value="' + m + '"' + (String(m) === gapNow ? ' selected' : '') + '>' + (m === 0 ? 'None \u2013 back to back' : m + ' minutes') + '</option>';
+    }).join('');
     var lengths = [30, 45, 60, 90, 120].map(function (m) { return '<option value="' + m + '"' + (String(m) === s.slotMinutes ? ' selected' : '') + '>' + m + ' minutes</option>'; }).join('');
     var h = '<form class="stack" id="setup">' +
       f('eventName', 'Event name') + f('venueName', 'Venue (shown as “at …”)') +
       f('eventDate', 'Date', 'date') +
       '<div class="grid2">' + f('startTime', 'Start', 'time') + f('endTime', 'End', 'time') + '</div>' +
       '<div class="grid2"><label class="field">Slot length<select name="slotMinutes">' + lengths + '</select></label>' +
-      f('defaultCapacity', 'Default people per slot', 'number', ' min="1" max="200" inputmode="numeric"') + '</div>' +
+      '<label class="field">Gap between slots<select name="slotGap">' + gaps + '</select></label></div>' +
+      '<div class="card small" id="slotPreview" aria-live="polite">' + esc(slotPreviewText(s)) + '</div>' +
+      f('defaultCapacity', 'Default people per slot', 'number', ' min="1" max="200" inputmode="numeric"') +
       '<div class="card stack" style="gap:0;padding:6px 14px"><div class="row" style="justify-content:space-between;padding:8px 0"><b class="small">Capacity per slot</b><span class="tiny muted">Blank = default (' + esc(s.defaultCapacity) + ')</span></div>' +
       H.data.slots.map(function (sl) {
         var custom = sl.capacityOverride !== '';
@@ -223,8 +241,77 @@
       f('alertEmails', 'Email alerts for regrets & comments', 'text', ' inputmode="email" placeholder="you@example.com, other@example.com"') +
       '<label class="row" style="min-height:44px"><input class="check" type="checkbox" name="registrationOpen"' + (s.registrationOpen !== 'no' ? ' checked' : '') + '> Registration open</label>' +
       '<button class="btn primary" type="submit">Save event</button>' +
-      '<p class="small muted">Changing start, end or slot length re-creates the slots. Guests already booked in a slot that would disappear must be moved first.</p></form>';
+      '<p class="small muted">Changing start, end, slot length or gap re-creates the slots. Custom capacities stay with slots that keep the same start time. Guests booked in a slot that would disappear must be moved first.</p></form>';
     return h;
+  }
+
+  // Same rules as generateSlots_ in Code.gs, used for the live preview on the Setup tab.
+  function toMin(t) { var m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? Number(m[1]) * 60 + Number(m[2]) : NaN; }
+  function t12(mins, suffix) {
+    var h = Math.floor(mins / 60), m = mins % 60, h12 = h % 12 === 0 ? 12 : h % 12;
+    return h12 + ':' + (m < 10 ? '0' : '') + m + (suffix ? (h >= 12 ? ' PM' : ' AM') : '');
+  }
+  function slotPreviewText(v) {
+    var a = toMin(v.startTime), b = toMin(v.endTime), len = Number(v.slotMinutes), gap = Number(v.slotGap || 0);
+    if (isNaN(a) || isNaN(b) || !(len > 0) || b <= a) return 'Check the start and end times.';
+    var out = [];
+    for (var t = a; t + len <= b; t += len + gap) out.push(t12(t, (t < 720) !== (t + len < 720)) + ' \u2013 ' + t12(t + len, true));
+    if (!out.length) return 'No slot fits between the start and end time.';
+    var left = b - (a + (out.length - 1) * (len + gap) + len);
+    return out.length + ' slot' + (out.length === 1 ? '' : 's') + ': ' + out.join(', ') + (left > 0 ? ' (last ' + left + ' min unused)' : '');
+  }
+  function updateSlotPreview(f) {
+    var el = document.getElementById('slotPreview');
+    if (el) el.textContent = slotPreviewText({ startTime: f.elements.startTime.value, endTime: f.elements.endTime.value, slotMinutes: f.elements.slotMinutes.value, slotGap: f.elements.slotGap.value });
+  }
+
+  var SAMPLE = { name: 'Hussain bhai & Yakuta ben', type: 'couple', invited: '2', coming: '2', token: 'sample' };
+  function sampleSlot() { return H.data.slots[2] || H.data.slots[0] || { label: '2:00 \u2013 3:00 PM' }; }
+  function templateProblems(key, text) {
+    var known = N.PLACEHOLDERS.map(function (p) { return p[0]; });
+    var unknown = (text.match(/\{\w+\}/g) || []).filter(function (t) { return known.indexOf(t) < 0; });
+    var out = [];
+    if (key === 'msgInvite' && text.trim() && text.indexOf('{link}') < 0) out.push({ level: 'error', text: 'Must include {link} \u2013 guests need it to RSVP.' });
+    else if (text.trim() && text.indexOf('{link}') < 0) out.push({ level: 'warn', text: 'Tip: without {link} the guest can\u2019t open their booking from this message.' });
+    if (unknown.length) out.push({ level: 'warn', text: 'Not a placeholder, will be sent as typed: ' + unknown.join(', ') });
+    if (!text.trim()) out = [{ level: 'warn', text: 'Empty \u2013 the default wording will be used.' }];
+    return out;
+  }
+  function renderPreview(key, text) {
+    var shown = text.trim() ? text : H.data.defaultMessages[key];
+    return N.fill(shown, ev(), SAMPLE, sampleSlot());
+  }
+  function problemsHtml(key, text) {
+    return templateProblems(key, text).map(function (p) {
+      return '<div class="tiny" style="color:' + (p.level === 'error' ? 'var(--red)' : 'var(--warn-ink)') + '">' + esc(p.text) + '</div>';
+    }).join('');
+  }
+  function messagesView() {
+    var s = H.data.settings;
+    var h = '<form class="stack" id="messages">' +
+      '<div class="card small muted">These are the WhatsApp messages the app prepares for you. Tap a grey placeholder to insert it where your cursor is \u2013 it\u2019s replaced with each guest\u2019s details when sending. Previews use a sample guest.</div>';
+    TEMPLATE_INFO.forEach(function (t) {
+      var key = t[0], val = s[key] || '';
+      h += '<section class="card stack" style="gap:10px" aria-label="' + esc(t[1]) + '">' +
+        '<div class="row" style="justify-content:space-between;align-items:baseline"><h2>' + esc(t[1]) + '</h2>' +
+        '<button type="button" class="btn ghost sm" style="min-height:32px;padding:0" data-act="resetTpl" data-v="' + key + '">Reset to default</button></div>' +
+        '<div class="small muted">' + esc(t[2]) + '</div>' +
+        '<textarea class="input" style="min-height:170px;font-size:15px;line-height:1.4" name="' + key + '" rows="8" data-tpl="' + key + '" aria-label="' + esc(t[1]) + ' message">' + esc(val) + '</textarea>' +
+        '<div class="chips" role="group" aria-label="Insert a placeholder">' + N.PLACEHOLDERS.map(function (p) {
+          return '<button type="button" class="chipbtn" data-act="insertVar" data-v="' + p[0] + '" data-target="' + key + '" title="' + esc(p[1]) + '">' + esc(p[0]) + '</button>';
+        }).join('') + '</div>' +
+        '<div id="warn_' + key + '">' + problemsHtml(key, val) + '</div>' +
+        '<div class="label">Preview</div><div class="bubble"><div class="text" id="pv_' + key + '">' + esc(renderPreview(key, val)) + '</div></div>' +
+        '</section>';
+    });
+    h += '<button class="btn primary" type="submit">Save messages</button>' +
+      '<p class="small muted">Saved in the Settings tab of your Google Sheet. Messages already sent are not changed.</p></form>';
+    return h;
+  }
+  function onTemplateInput(ta) {
+    var key = ta.getAttribute('data-tpl');
+    document.getElementById('pv_' + key).textContent = renderPreview(key, ta.value);
+    document.getElementById('warn_' + key).innerHTML = problemsHtml(key, ta.value);
   }
 
   /* ---------------- overlays ---------------- */
@@ -427,6 +514,20 @@
     if (H.busy && !SAFE_WHILE_BUSY[act]) { e.preventDefault(); return; }
     switch (act) {
       case 'refresh': refresh(true); break;
+      case 'insertVar': {
+        var ta = root.querySelector('textarea[data-tpl="' + t.getAttribute('data-target') + '"]');
+        var st0 = typeof ta.selectionStart === 'number' ? ta.selectionStart : ta.value.length, en0 = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : st0;
+        ta.value = ta.value.slice(0, st0) + v + ta.value.slice(en0);
+        ta.focus(); ta.setSelectionRange(st0 + v.length, st0 + v.length);
+        onTemplateInput(ta);
+        break;
+      }
+      case 'resetTpl': {
+        var tr = root.querySelector('textarea[data-tpl="' + v + '"]');
+        tr.value = H.data.defaultMessages[v]; onTemplateInput(tr);
+        N.toast('Default wording restored \u2013 tap Save messages to keep it');
+        break;
+      }
       case 'updatesToggle': H.updatesOpen = !document.getElementById('updates').open; break;
       case 'sharePic': sharePicture(guest(id)); break;
       case 'tab': H.tab = v; render(); window.scrollTo(0, 0); break;
@@ -531,6 +632,7 @@
 
   function onChange(e) {
     var t = e.target, act = t.getAttribute('data-act'), o = H.o;
+    if (t.form && t.form.id === 'setup' && /^(startTime|endTime|slotMinutes|slotGap)$/.test(t.name)) updateSlotPreview(t.form);
     if (act === 'vcf' && t.files && t.files[0]) {
       var reader = new FileReader();
       reader.onload = function () { setImportRows(N.parseVcf(String(reader.result))); };
@@ -547,6 +649,8 @@
       var pos = t.selectionStart; render();
       var s = root.querySelector('[data-act=search]'); s.focus(); try { s.setSelectionRange(pos, pos); } catch (err) { /* ignore */ }
     } else if (act === 'pasteText') H.o.pasteText = t.value;
+    else if (t.hasAttribute && t.hasAttribute('data-tpl')) onTemplateInput(t);
+    else if (t.form && t.form.id === 'setup' && /^(startTime|endTime|slotMinutes|slotGap)$/.test(t.name)) updateSlotPreview(t.form);
     else if (t.form && t.form.id === 'guestForm' && t.name === 'name') {
       H.o.form.name = t.value;
       var txt = ov.querySelector('.bubble .text');
@@ -572,12 +676,24 @@
     } else if (f.id === 'setup') {
       e.preventDefault();
       var s = {}, slots = [];
-      ['eventName', 'venueName', 'eventDate', 'startTime', 'endTime', 'slotMinutes', 'defaultCapacity', 'hostNames', 'address', 'lockDate', 'alertEmails'].forEach(function (k) { s[k] = f.elements[k].value; });
+      ['eventName', 'venueName', 'eventDate', 'startTime', 'endTime', 'slotMinutes', 'slotGap', 'defaultCapacity', 'hostNames', 'address', 'lockDate', 'alertEmails'].forEach(function (k) { s[k] = f.elements[k].value; });
       s.registrationOpen = f.elements.registrationOpen.checked ? 'yes' : 'no';
       H.data.slots.forEach(function (sl) { slots.push({ id: sl.id, capacity: f.elements['cap_' + sl.id].value.trim() }); });
       var btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Saving…';
       call('saveSettings', { settings: s, slots: slots }).then(function (r) {
         if (r.ok) { render(); N.toast('Event saved'); } else { btn.disabled = false; btn.textContent = 'Save event'; N.toast(N.errorText(r)); }
+      });
+    } else if (f.id === 'messages') {
+      e.preventDefault();
+      var msgs = {}, blocked = false;
+      TEMPLATE_INFO.forEach(function (ti) {
+        msgs[ti[0]] = f.elements[ti[0]].value;
+        if (templateProblems(ti[0], msgs[ti[0]]).some(function (p) { return p.level === 'error'; })) blocked = true;
+      });
+      if (blocked) { N.toast('The invitation must include {link}'); return; }
+      var mb = f.querySelector('button[type=submit]'); mb.textContent = 'Saving\u2026';
+      call('saveSettings', { settings: msgs }).then(function (r) {
+        if (r.ok) { render(); N.toast('Messages saved'); } else { mb.textContent = 'Save messages'; N.toast(N.errorText(r)); }
       });
     }
   }
@@ -603,9 +719,9 @@
       if (H.busy) return;
       var fromGuests = 0;
       for (var i = 0; i < r.updates.length && sig(r.updates[i]) !== prevTop; i++) if (r.updates[i].by === 'guest' && r.updates[i].action !== 'comment') fromGuests++;
-      H.data = r; H.lastSync = Date.now();
+      H.data = r; H.lastSync = Date.now(); N.setTemplates(r.settings);
       var changed = fingerprint(r) !== before;
-      if (changed && !H.o && !isTyping() && H.tab !== 'setup') render();
+      if (changed && !H.o && !isTyping() && H.tab !== 'setup' && H.tab !== 'messages') render();
       else if (changed && H.o && H.o.type === 'reminders') renderOverlay();
       var st = document.getElementById('synctime');
       if (st) st.textContent = 'Updated ' + new Date(H.lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

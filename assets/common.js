@@ -63,31 +63,47 @@
     return parts[0] + ' ' + suffix;
   }
 
+  // Built-in wording; the host can change every message on the Messages tab (saved in the Google Sheet).
+  var DEFAULT_TEMPLATES = {
+    msgInvite: 'Salam {name}.\n\nWe would like to invite you to {event} on {date} from {time}. To help facilitate parking and minimize crowding, kindly RSVP your participation and select your preferred time slot by clicking the invitation link below:\n{link}\n\nAwaiting to welcome you.\n\n{hosts}\n{address}',
+    msgReminder: 'Salam {name}, a gentle reminder that we look forward to welcoming you tomorrow, {date}, at {slotStart} for the {event}.\n\nYour link, if anything changes: {link}\n\n{hosts}\n{address}',
+    msgBooked: 'Salam {name}, we have noted {coming} for the {event} on {date}, {slot}.\n\nYou can view or change your booking here: {link}\n\n{hosts}\n{address}',
+    msgMoved: 'Salam {name}, as discussed, your time for the {event} on {date} is now {slot}.\n\nYou can view or change your booking here: {link}\n\n{hosts}\n{address}',
+    msgCancelled: 'Salam {name}, thank you for letting us know. We have noted that you will not be able to attend the {event}. You will be missed! If plans change, you can still book here: {link}\n\n{hosts}'
+  };
+  var templates = {};
+  function setTemplates(settings) {
+    templates = {};
+    Object.keys(DEFAULT_TEMPLATES).forEach(function (k) { templates[k] = (settings && settings[k]) || DEFAULT_TEMPLATES[k]; });
+  }
+  setTemplates(null);
+
+  var PLACEHOLDERS = [
+    ['{name}', 'Guest name(s)'], ['{event}', 'Event name'], ['{venue}', 'Venue'], ['{date}', 'Date'], ['{time}', 'Event hours'],
+    ['{slot}', 'Their time slot'], ['{slotStart}', 'Slot start time'], ['{coming}', 'Who is coming'], ['{link}', 'Personal link'],
+    ['{hosts}', 'Hosted by'], ['{address}', 'Address']
+  ];
+
+  function comingPhrase(g) {
+    var c = Number(g.coming || 0), inv = Number(g.invited || 0);
+    if (c >= inv && inv > 0) return g.type === 'couple' ? 'both of you' : 'all ' + inv + ' of you';
+    return c + (c === 1 ? ' person' : ' people');
+  }
+
+  function fill(tpl, ev, g, slot) {
+    var vars = {
+      name: g.name, event: ev.name, venue: ev.venue, date: ev.dateLabel, time: ev.timeLabel,
+      slot: slot ? slot.label : '', slotStart: slot ? startWithSuffix(slot) : '', coming: comingPhrase(g),
+      link: g.token ? guestLink(g.token) : '', hosts: ev.hostNames, address: ev.address
+    };
+    return String(tpl).replace(/\{(\w+)\}/g, function (m, k) { return Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m; });
+  }
+
   var MSG = {
-    invite: function (ev, g) {
-      return 'Salam ' + g.name + '.\n\n' +
-        'We would like to invite you to ' + ev.name + ' on ' + ev.dateLabel + ' from ' + ev.timeLabel + '. ' +
-        'To help facilitate parking and minimize crowding, kindly RSVP your participation and select your preferred time slot by clicking the invitation link below:\n' +
-        guestLink(g.token) + '\n\n' +
-        'Awaiting to welcome you.\n\n' + ev.hostNames + '\n' + ev.address;
-    },
-    reminder: function (ev, g, slot) {
-      return 'Salam ' + g.name + ', a gentle reminder that we look forward to welcoming you tomorrow, ' + ev.dateLabel +
-        ', at ' + startWithSuffix(slot) + ' for the ' + ev.name + '.\n\nYour link, if anything changes: ' + guestLink(g.token) +
-        '\n\n' + ev.hostNames + '\n' + ev.address;
-    },
-    booked: function (ev, g, slot, moved) {
-      var who = Number(g.coming) >= Number(g.invited) ? (g.type === 'couple' ? 'both of you' : 'all ' + g.invited + ' of you') : g.coming + (Number(g.coming) === 1 ? ' person' : ' people');
-      var first = moved
-        ? 'as discussed, your time for the ' + ev.name + ' on ' + ev.dateLabel + ' is now ' + slot.label + '.'
-        : 'we have noted ' + who + ' for the ' + ev.name + ' on ' + ev.dateLabel + ', ' + slot.label + '.';
-      return 'Salam ' + g.name + ', ' + first + '\n\n' +
-        'You can view or change your booking here: ' + guestLink(g.token) + '\n\n' + ev.hostNames + '\n' + ev.address;
-    },
-    cancelled: function (ev, g) {
-      return 'Salam ' + g.name + ', thank you for letting us know. We have noted that you will not be able to attend the ' + ev.name +
-        '. You will be missed! If plans change, you can still book here: ' + guestLink(g.token) + '\n\n' + ev.hostNames;
-    }
+    invite: function (ev, g) { return fill(templates.msgInvite, ev, g, null); },
+    reminder: function (ev, g, slot) { return fill(templates.msgReminder, ev, g, slot); },
+    booked: function (ev, g, slot, moved) { return fill(moved ? templates.msgMoved : templates.msgBooked, ev, g, slot); },
+    cancelled: function (ev, g) { return fill(templates.msgCancelled, ev, g, null); }
   };
 
   /* ---- contacts: iPhone .vcf export and pasted lists ---- */
@@ -173,6 +189,7 @@
   window.Niyaz = {
     api: api, esc: esc, normalizePhone: normalizePhone, displayPhone: displayPhone, guestLink: guestLink,
     phoneKey: phoneKey, nameKey: nameKey, newId: newId,
+    setTemplates: setTemplates, fill: fill, DEFAULT_TEMPLATES: DEFAULT_TEMPLATES, PLACEHOLDERS: PLACEHOLDERS,
     whatsappUrl: whatsappUrl, MSG: MSG, parseVcf: parseVcf, parsePasted: parsePasted, errorText: errorText,
     toast: toast, copyText: copyText, startWithSuffix: startWithSuffix, slotStart: slotStart
   };
