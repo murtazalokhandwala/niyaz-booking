@@ -1,0 +1,10 @@
+{
+  "name": "niyaz-booking",
+  "private": true,
+  "description": "Imam Jaffer Us Sadiq (AS) Niyaz slot booking – GitHub Pages site + Google Sheet / Apps Script backend",
+  "scripts": {
+    "test": "node --test tests/backend.test.js",
+    "serve": "node tests/server.js 8765",
+    "test:e2e": "python3 -m pytest tests/test_e2e.py -q"
+  }
+}
