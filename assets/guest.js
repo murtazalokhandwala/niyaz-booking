@@ -74,10 +74,9 @@
 
   function slotState(sl) {
     var c = coming(), own = g().status === 'attending' && g().slotId === sl.id;
-    var fits = sl.left >= c || (own && c <= g().coming);
-    var used = sl.capacity - sl.left;
-    var status = own ? 'Your current slot' : fits ? (sl.left === 1 ? '1 spot left' : sl.left + ' spots left') : (sl.left === 0 ? 'Full' : 'Not enough space for ' + c);
-    return { fits: fits, own: own, status: status, pct: Math.min(100, Math.round(used / Math.max(sl.capacity, 1) * 100)) };
+    var fits = sl.room >= c || (own && c <= g().coming);
+    var status = own ? 'Your current slot' : fits ? 'Available' : 'Full';
+    return { fits: fits, own: own, status: status };
   }
 
   function pickView() {
@@ -86,8 +85,7 @@
     S.data.slots.forEach(function (sl) {
       var st = slotState(sl);
       h += '<button class="slot" role="radio" data-act="slot" data-v="' + esc(sl.id) + '" aria-checked="' + (S.sel === sl.id) + '"' + (st.fits ? '' : ' disabled aria-disabled="true"') + '>' +
-        '<span class="top"><b>' + esc(sl.label) + '</b><span class="status">' + esc(st.status) + '</span></span>' +
-        '<span class="bar"><i style="width:' + st.pct + '%"></i></span></button>';
+        '<span class="top"><b>' + esc(sl.label) + '</b><span class="status">' + esc(st.status) + '</span></span></button>';
     });
     h += '</div>' +
       '<label class="field" style="margin-top:6px">Comment or special request (optional)' +

@@ -221,7 +221,12 @@
     var gaps = gapList.sort(function (a, b) { return a - b; }).map(function (m) {
       return '<option value="' + m + '"' + (String(m) === gapNow ? ' selected' : '') + '>' + (m === 0 ? 'None \u2013 back to back' : m + ' minutes') + '</option>';
     }).join('');
-    var lengths = [30, 45, 60, 90, 120].map(function (m) { return '<option value="' + m + '"' + (String(m) === s.slotMinutes ? ' selected' : '') + '>' + m + ' minutes</option>'; }).join('');
+    var lenList = [30, 45, 60, 75, 90, 105, 120];
+    if (s.slotMinutes && lenList.indexOf(Number(s.slotMinutes)) < 0) lenList.push(Number(s.slotMinutes));
+    var lengths = lenList.sort(function (a, b) { return a - b; }).map(function (m) {
+      var hm = m >= 60 ? ' (' + Math.floor(m / 60) + ' hr' + (m % 60 ? ' ' + (m % 60) + ' min' : '') + ')' : '';
+      return '<option value="' + m + '"' + (String(m) === s.slotMinutes ? ' selected' : '') + '>' + m + ' minutes' + hm + '</option>';
+    }).join('');
     var h = '<form class="stack" id="setup">' +
       f('eventName', 'Event name') + f('venueName', 'Venue (shown as “at …”)') +
       f('eventDate', 'Date', 'date') +

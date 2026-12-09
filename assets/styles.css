@@ -177,3 +177,7 @@ body.busy .btn.primary, body.busy button[type=submit] { opacity: 0.6; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chipbtn { border: 1px solid var(--line-strong); background: var(--line); color: #4A3F33; border-radius: 10px; padding: 6px 9px; min-height: 34px; font: inherit; font-size: 13px; font-family: ui-monospace, Menlo, monospace; cursor: pointer; }
 .chipbtn:active { background: var(--gold-light); }
+
+.slot .status { font-weight: 500; }
+.slot:not([disabled]) .status { color: var(--green); }
+.slot[aria-checked="true"] .status { color: var(--green); }
